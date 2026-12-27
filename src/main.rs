@@ -7,6 +7,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use diffy::{DiffOptions, PatchFormatter};
+use routeros::{config::Scope, ssh::export_config};
 
 #[derive(Parser)]
 #[command(version, about = "Manage RouterOS configurations remotely")]
@@ -17,8 +18,10 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Export the whole device configuration
+    /// Export a device configuration or menu
     Get {
+        /// Menu path (with or without a leading slash), or 'full'
+        scope: Scope,
         /// SSH destination (user@host or SSH config alias)
         target: String,
         /// Write to this file instead of stdout
@@ -27,6 +30,8 @@ enum Command {
     },
     /// Compare a live export against a local file
     Diff {
+        /// Menu path (with or without a leading slash), or 'full'
+        scope: Scope,
         /// SSH destination (user@host or SSH config alias)
         target: String,
         /// Local RouterOS export to compare
@@ -38,8 +43,16 @@ enum Command {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     let result = match Cli::parse().command {
-        Command::Get { target, output } => get(&target, output).await.map(|()| false),
-        Command::Diff { target, file } => diff(&target, file).await,
+        Command::Get {
+            scope,
+            target,
+            output,
+        } => get(&target, &scope, output).await.map(|()| false),
+        Command::Diff {
+            scope,
+            target,
+            file,
+        } => diff(&target, &scope, file).await,
     };
 
     match result {
@@ -52,8 +65,8 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn get(target: &str, output: Option<PathBuf>) -> io::Result<()> {
-    let export = routeros::export_config(target).await?;
+async fn get(target: &str, scope: &Scope, output: Option<PathBuf>) -> io::Result<()> {
+    let export = export_config(target, scope).await?;
     if let Some(path) = output {
         fs::write(&path, export)
             .map_err(|error| io::Error::other(format!("write {}: {error}", path.display())))?;
@@ -63,10 +76,11 @@ async fn get(target: &str, output: Option<PathBuf>) -> io::Result<()> {
     Ok(())
 }
 
-async fn diff(target: &str, file: PathBuf) -> io::Result<bool> {
+async fn diff(target: &str, scope: &Scope, file: PathBuf) -> io::Result<bool> {
     let local = fs::read(&file)
         .map_err(|error| io::Error::other(format!("read {}: {error}", file.display())))?;
-    let live = routeros::export_config(target).await?;
+    let local = scope.filter(&local);
+    let live = export_config(target, scope).await?;
     write_diff(&live, &local, io::stdout().lock())
 }
 
