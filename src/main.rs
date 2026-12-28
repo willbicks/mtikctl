@@ -1,13 +1,11 @@
-mod routeros;
-
 use std::fs;
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use diffy::{DiffOptions, PatchFormatter};
-use routeros::{config::Scope, ssh::export_config};
+use mtikctl::routeros::{config::Scope, ssh::export_config};
 
 #[derive(Parser)]
 #[command(version, about = "Manage RouterOS configurations remotely")]
@@ -77,11 +75,23 @@ async fn get(target: &str, scope: &Scope, output: Option<PathBuf>) -> io::Result
 }
 
 async fn diff(target: &str, scope: &Scope, file: PathBuf) -> io::Result<bool> {
-    let local = fs::read(&file)
-        .map_err(|error| io::Error::other(format!("read {}: {error}", file.display())))?;
-    let local = scope.filter(&local);
-    let live = export_config(target, scope).await?;
-    write_diff(&live, &local, io::stdout().lock())
+    let local = scope.filter(&read_export(&file)?);
+    let live = export_text(target, scope).await?;
+    write_diff(live.as_bytes(), local.as_bytes(), io::stdout().lock())
+}
+
+fn read_export(path: &Path) -> io::Result<String> {
+    fs::read_to_string(path)
+        .map_err(|error| io::Error::new(error.kind(), format!("read {}: {error}", path.display())))
+}
+
+async fn export_text(target: &str, scope: &Scope) -> io::Result<String> {
+    String::from_utf8(export_config(target, scope).await?).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("export from {target}: {error}"),
+        )
+    })
 }
 
 fn write_diff(live: &[u8], local: &[u8], output: impl Write) -> io::Result<bool> {
@@ -97,4 +107,15 @@ fn write_diff(live: &[u8], local: &[u8], output: impl Write) -> io::Result<bool>
         .suppress_blank_empty(false)
         .write_patch_into(&patch, output)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
 }
