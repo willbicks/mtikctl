@@ -6,12 +6,18 @@ use serde::Serialize;
 
 use super::menu::MenuPath;
 
-/// An absolute RouterOS command
+/// A command and its arguments, independent of its menu path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Body {
+    pub cmd: Kind,
+    pub args: Properties,
+}
+
+/// An absolute RouterOS command.
 #[derive(Debug, PartialEq, Eq, Serialize)]
-pub struct Command {
+pub struct QualifiedCommand {
     pub path: MenuPath,
-    pub kind: Kind,
-    pub properties: Properties,
+    pub body: Body,
 }
 
 /// The kinds of configuration commands.
@@ -58,9 +64,9 @@ pub enum Property {
     Unset,
 }
 
-impl fmt::Display for Command {
+impl fmt::Display for QualifiedCommand {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (verb, selector) = match &self.kind {
+        let (verb, selector) = match &self.body.cmd {
             Kind::Add => ("add", None),
             Kind::Set(selector) => ("set", Some(selector)),
             Kind::Remove(selector) => ("remove", Some(selector)),
@@ -103,7 +109,7 @@ impl fmt::Display for Command {
             Some(Selector::FindOne(_)) => f.write_str(" $ids")?,
         }
 
-        write_properties(f, &self.properties)?;
+        write_properties(f, &self.body.args)?;
         if matches!(selector, Some(Selector::FindOne(_))) {
             f.write_str(" }")?;
         }

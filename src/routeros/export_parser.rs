@@ -12,7 +12,7 @@ use winnow::{
 
 use super::{
     command,
-    config::{Config, Resource},
+    config::{Config, ExportEntry},
     menu::MenuPath,
 };
 
@@ -58,20 +58,16 @@ pub(super) fn parse(input: &str) -> Result<Config, ParseError> {
                 config.menus.entry(path.clone()).or_default();
                 menu = Some(path);
             }
-            Statement::Command {
-                path,
-                kind,
-                properties,
-            } => {
+            Statement::Command { path, body } => {
                 let path = path.or_else(|| menu.clone()).ok_or(ParseError {
                     line,
                     message: "expected an absolute menu path",
                 })?;
-                config.menus.entry(path).or_default().push(Resource {
-                    line,
-                    kind,
-                    properties,
-                });
+                config
+                    .menus
+                    .entry(path)
+                    .or_default()
+                    .push(ExportEntry { line, body });
             }
         }
     }
@@ -187,8 +183,7 @@ enum Statement {
     Menu(MenuPath),
     Command {
         path: Option<MenuPath>,
-        kind: command::Kind,
-        properties: command::Properties,
+        body: command::Body,
     },
 }
 
@@ -276,8 +271,10 @@ fn command(input: &mut &str, path: Option<MenuPath>, verb: &str) -> SyntaxResult
         .parse_next(input)?;
     Ok(Statement::Command {
         path,
-        kind,
-        properties: unique_properties(args)?,
+        body: command::Body {
+            cmd: kind,
+            args: unique_properties(args)?,
+        },
     })
 }
 
@@ -462,32 +459,34 @@ add !keepalive name=sit1
         let ethernet = &config.menus[&"/interface/ethernet".parse().unwrap()][0];
         assert_eq!(ethernet.line, 3);
         assert_eq!(
-            ethernet.kind,
+            ethernet.body.cmd,
             command::Kind::Set(command::Selector::Find(BTreeMap::from([(
                 "default-name".into(),
                 command::Property::Value("ether2".into())
             ),])))
         );
         assert_eq!(
-            ethernet.properties["name"],
+            ethernet.body.args["name"],
             command::Property::Value("uplink port".into())
         );
         assert_eq!(
-            config.menus[&"/ip/service".parse().unwrap()][0].kind,
+            config.menus[&"/ip/service".parse().unwrap()][0].body.cmd,
             command::Kind::Set(command::Selector::Item("www".into()))
         );
         assert_eq!(
-            config.menus[&"/ip/dns".parse().unwrap()][0].kind,
+            config.menus[&"/ip/dns".parse().unwrap()][0].body.cmd,
             command::Kind::Set(command::Selector::Singleton)
         );
         assert_eq!(
-            config.menus[&"/interface/6to4".parse().unwrap()][0].properties["keepalive"],
+            config.menus[&"/interface/6to4".parse().unwrap()][0]
+                .body
+                .args["keepalive"],
             command::Property::Unset
         );
         let addresses = &config.menus[&"/ip/firewall/address-list".parse().unwrap()];
         assert_eq!(addresses.len(), 2);
         assert_eq!(
-            addresses[1].properties["address"],
+            addresses[1].body.args["address"],
             command::Property::Value("192.0.2.2".into())
         );
     }
@@ -506,9 +505,9 @@ add !keepalive name=sit1
         )
         .unwrap();
         let rows = &config.menus[&"/routing/table".parse().unwrap()];
-        assert_eq!(rows[0].properties["fib"], command::Property::Flag);
-        assert_eq!(rows[1].properties["fib"], command::Property::Unset);
-        assert_eq!(rows[2].properties["fib"], command::Property::Flag);
+        assert_eq!(rows[0].body.args["fib"], command::Property::Flag);
+        assert_eq!(rows[1].body.args["fib"], command::Property::Unset);
+        assert_eq!(rows[2].body.args["fib"], command::Property::Flag);
     }
 
     #[test]
@@ -524,16 +523,16 @@ add name=second.test comment=""
         let rows = &config.menus[&"/ip/dns/static".parse().unwrap()];
         assert_eq!(rows.len(), 2);
         assert_eq!(
-            rows[0].properties["name"],
+            rows[0].body.args["name"],
             command::Property::Value("example.test".into())
         );
         assert_eq!(
-            rows[0].properties["comment"],
+            rows[0].body.args["comment"],
             command::Property::Value("helloworld \"$\n? # []".into())
         );
         assert_eq!(rows[1].line, 5);
         assert_eq!(
-            rows[1].properties["comment"],
+            rows[1].body.args["comment"],
             command::Property::Value(String::new())
         );
     }
@@ -542,7 +541,9 @@ add name=second.test comment=""
     fn decodes_uppercase_and_lowercase_hex_escapes() {
         let config = Config::parse("/ip dns static\nadd name=test comment=\"\\4a\\4A\"\n").unwrap();
         assert_eq!(
-            config.menus[&"/ip/dns/static".parse().unwrap()][0].properties["comment"],
+            config.menus[&"/ip/dns/static".parse().unwrap()][0]
+                .body
+                .args["comment"],
             command::Property::Value("JJ".into())
         );
     }
@@ -558,15 +559,17 @@ set "a=b # []" disabled=yes
         )
         .unwrap();
         assert_eq!(
-            config.menus[&"/ip/dns".parse().unwrap()][0].kind,
+            config.menus[&"/ip/dns".parse().unwrap()][0].body.cmd,
             command::Kind::Set(command::Selector::Singleton)
         );
         assert_eq!(
-            config.menus[&"/ip/service".parse().unwrap()][0].kind,
+            config.menus[&"/ip/service".parse().unwrap()][0].body.cmd,
             command::Kind::Set(command::Selector::Item("a=b # []".into()))
         );
         assert_eq!(
-            config.menus[&"/interface/ethernet".parse().unwrap()][0].kind,
+            config.menus[&"/interface/ethernet".parse().unwrap()][0]
+                .body
+                .cmd,
             command::Kind::Set(command::Selector::Find(BTreeMap::from([
                 (
                     "default-name".into(),
@@ -584,11 +587,11 @@ set "a=b # []" disabled=yes
                 .unwrap();
         let row = &config.menus[&"/ip/dns/static".parse().unwrap()][0];
         assert_eq!(
-            row.properties["name"],
+            row.body.args["name"],
             command::Property::Value("example.test".into())
         );
         assert_eq!(
-            row.properties["address"],
+            row.body.args["address"],
             command::Property::Value("192.0.2.1".into())
         );
 

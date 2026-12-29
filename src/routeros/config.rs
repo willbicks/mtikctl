@@ -1,7 +1,9 @@
 use std::{collections::BTreeMap, fmt, str::FromStr};
 
+use serde::Serialize;
+
 use super::{
-    command,
+    command::{self, QualifiedCommand},
     export_parser::{self, ParseError, StatementLocation, scan},
     menu::MenuPath,
 };
@@ -11,7 +13,7 @@ use super::{
 pub struct Config {
     /// Menus keyed by normalized paths such as `/ip/firewall/filter`.
     /// Entries within a menu stay in source order; a header alone creates an empty menu.
-    pub menus: BTreeMap<MenuPath, Vec<Resource>>,
+    pub menus: BTreeMap<MenuPath, Vec<ExportEntry>>,
 }
 
 impl Config {
@@ -23,14 +25,22 @@ impl Config {
 
 /// A single `add` or `set` entry from the export. Entries targeting the same
 /// item are not merged.
-#[derive(Debug)]
-pub struct Resource {
+#[derive(Debug, Serialize)]
+pub struct ExportEntry {
     /// The 1-based physical line where the command starts, before joining continuations.
     pub line: usize,
-    /// The command verb and, for `set`, its selector.
-    pub kind: command::Kind,
-    /// The property arguments supplied by the command.
-    pub properties: command::Properties,
+    /// The command verb, selector, and property arguments.
+    pub body: command::Body,
+}
+
+impl ExportEntry {
+    /// Builds an absolute command using the menu containing this export record.
+    pub fn to_command(&self, path: &MenuPath) -> QualifiedCommand {
+        QualifiedCommand {
+            path: path.clone(),
+            body: self.body.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -109,6 +119,22 @@ impl Scope {
 #[cfg(test)]
 mod tests {
     use super::Scope;
+
+    #[test]
+    fn serializes_export_entries() {
+        let config = super::Config::parse("/ip dns\nset servers=1.1.1.1\n").unwrap();
+        let entry = &config.menus[&"/ip/dns".parse().unwrap()][0];
+        assert_eq!(
+            serde_json::to_value(entry).unwrap(),
+            serde_json::json!({
+                "line": 2,
+                "body": {
+                    "cmd": {"set": "singleton"},
+                    "args": {"servers": {"value": "1.1.1.1"}}
+                }
+            })
+        );
+    }
 
     #[test]
     fn scopes_and_commands() {

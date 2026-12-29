@@ -3,7 +3,7 @@ use std::{io, process::Output};
 use openssh::{KnownHosts, Session};
 
 use super::{
-    command::Command,
+    command::QualifiedCommand,
     config::Scope,
     menu::{InspectNode, InspectResult, MenuPath},
 };
@@ -61,7 +61,7 @@ pub async fn export_config(target: &str, scope: &Scope) -> io::Result<Vec<u8>> {
         .stdout)
 }
 
-pub async fn exec_commands(target: &str, commands: &[Command]) -> io::Result<()> {
+pub async fn exec_commands(target: &str, commands: &[QualifiedCommand]) -> io::Result<()> {
     let session = connect(target).await?;
 
     for command in commands {
