@@ -1,10 +1,9 @@
 use std::{collections::BTreeMap, fmt, str::FromStr};
 
-use serde::{Serialize, Serializer};
-
 use super::{
     command,
     export_parser::{self, ParseError, StatementLocation, scan},
+    menu::MenuPath,
 };
 
 /// A parsed RouterOS configuration export, grouped by menu.
@@ -32,57 +31,6 @@ pub struct Resource {
     pub kind: command::Kind,
     /// The property arguments supplied by the command.
     pub properties: command::Properties,
-}
-
-/// A RouterOS menu path, ordered lexicographically by component.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct MenuPath(Vec<String>);
-
-impl MenuPath {
-    /// Construct a path from the nonempty list of components validated by the export parser.
-    pub(super) fn from_parsed_parts(parts: Vec<String>) -> Self {
-        Self(parts)
-    }
-
-    /// Whether this is the same menu as `prefix` or one of its submenus.
-    pub fn starts_with(&self, prefix: &Self) -> bool {
-        self.0.starts_with(&prefix.0)
-    }
-}
-
-impl FromStr for MenuPath {
-    type Err = &'static str;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        let parts = value.strip_prefix('/').unwrap_or(value).split('/');
-        let mut path = Vec::new();
-        for part in parts {
-            if part.is_empty()
-                || !part
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-            {
-                return Err("expected a RouterOS menu path such as /ip/firewall");
-            }
-            path.push(part.to_owned());
-        }
-        Ok(Self(path))
-    }
-}
-
-impl Serialize for MenuPath {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
-impl fmt::Display for MenuPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for part in &self.0 {
-            write!(f, "/{part}")?;
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone, Debug)]

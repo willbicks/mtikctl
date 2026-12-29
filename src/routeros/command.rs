@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, fmt};
 
 use serde::Serialize;
 
-use super::config::MenuPath;
+use super::menu::MenuPath;
 
 /// An absolute RouterOS command
 #[derive(Debug, PartialEq, Eq, Serialize)]

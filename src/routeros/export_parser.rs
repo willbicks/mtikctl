@@ -12,7 +12,8 @@ use winnow::{
 
 use super::{
     command,
-    config::{Config, MenuPath, Resource},
+    config::{Config, Resource},
+    menu::MenuPath,
 };
 
 /// An error encountered while scanning or parsing an export, with a source line.
