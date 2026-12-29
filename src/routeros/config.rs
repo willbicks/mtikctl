@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, fmt, str::FromStr};
 
+use serde::{Serialize, Serializer};
+
 use super::{
     command,
     export_parser::{self, ParseError, StatementLocation, scan},
@@ -65,6 +67,12 @@ impl FromStr for MenuPath {
             path.push(part.to_owned());
         }
         Ok(Self(path))
+    }
+}
+
+impl Serialize for MenuPath {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
