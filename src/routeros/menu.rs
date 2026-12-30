@@ -40,8 +40,8 @@ impl MenuPath {
         self.0.starts_with(&prefix.0)
     }
 
-    fn valid_component(component: &str) -> bool {
-        !component.is_empty()
+    pub(super) fn valid_component(component: &str) -> bool {
+        !matches!(component, "" | "." | "..")
             && component
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
@@ -138,7 +138,16 @@ mod tests {
             "/interface/ethernet/reset-mac-address".parse().unwrap()
         );
         assert_eq!(menu.to_string(), "/interface/ethernet");
-        for component in ["", "/set", "set/name", "set name", "set;print", "é"] {
+        for component in [
+            "",
+            ".",
+            "..",
+            "/set",
+            "set/name",
+            "set name",
+            "set;print",
+            "é",
+        ] {
             assert!(menu.append(component).is_err(), "{component:?}");
         }
     }

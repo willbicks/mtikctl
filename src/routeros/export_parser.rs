@@ -222,7 +222,9 @@ fn absolute_head<'i>(input: &mut &'i str) -> SyntaxResult<(MenuPath, Option<&'i 
 }
 
 fn path_component<'i>(input: &mut &'i str) -> SyntaxResult<&'i str> {
-    terminated(identifier, alt((peek('/').void(), word_end))).parse_next(input)
+    terminated(identifier, alt((peek('/').void(), word_end)))
+        .verify(|component: &str| MenuPath::valid_component(component))
+        .parse_next(input)
 }
 
 fn path_separator(input: &mut &str) -> SyntaxResult<()> {
