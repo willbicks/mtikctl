@@ -30,6 +30,8 @@ pub enum Kind {
     Set(Selector),
     /// Removes the items selected by the selector.
     Remove(Selector),
+    /// Exports configuration from a menu.
+    Export,
 }
 
 /// How a command specifies the items it acts on.
@@ -70,6 +72,7 @@ impl fmt::Display for QualifiedCommand {
             Kind::Add => ("add", None),
             Kind::Set(selector) => ("set", Some(selector)),
             Kind::Remove(selector) => ("remove", Some(selector)),
+            Kind::Export => ("export", None),
         };
         let path = &self.path;
 

@@ -82,11 +82,21 @@ impl Scope {
         }
     }
 
-    /// Generate a routeros command for exporting the config for a [`Scope`].
-    pub(super) fn export_command(&self) -> String {
-        match self {
-            Self::Full => "/export".to_owned(),
-            Self::Menu(path) => format!("{path}/export"),
+    /// Generate a RouterOS command for exporting this scope.
+    pub(super) fn export_command(&self, verbose: bool) -> QualifiedCommand {
+        let mut args = command::Properties::new();
+        if verbose {
+            args.insert("verbose".into(), command::Property::Flag);
+        }
+        QualifiedCommand {
+            path: match self {
+                Self::Full => MenuPath::root(),
+                Self::Menu(path) => path.clone(),
+            },
+            body: command::Body {
+                cmd: command::Kind::Export,
+                args,
+            },
         }
     }
 
@@ -138,12 +148,21 @@ mod tests {
 
     #[test]
     fn scopes_and_commands() {
-        assert_eq!("full".parse::<Scope>().unwrap().export_command(), "/export");
+        let full: Scope = "full".parse().unwrap();
+        assert_eq!(full.export_command(false).to_string(), "/export");
+        assert_eq!(full.export_command(true).to_string(), "/export verbose");
         for path in ["ip/firewall", "/ip/firewall"] {
             let scope: Scope = path.parse().unwrap();
             assert_eq!(scope.path(), Some(&"/ip/firewall".parse().unwrap()));
             assert_eq!(scope.to_string(), "/ip/firewall");
-            assert_eq!(scope.export_command(), "/ip/firewall/export");
+            assert_eq!(
+                scope.export_command(false).to_string(),
+                "/ip/firewall/export"
+            );
+            assert_eq!(
+                scope.export_command(true).to_string(),
+                "/ip/firewall/export verbose"
+            );
         }
         for path in ["", "/", "//ip", "ip/", "ip;reboot", "ip firewall", "../ip"] {
             assert!(path.parse::<Scope>().is_err(), "{path}");

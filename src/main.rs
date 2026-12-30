@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
 use diffy::{DiffOptions, PatchFormatter};
-use mtikctl::routeros::{config::Scope, ssh::export_config};
+use mtikctl::routeros::{config::Scope, ssh::Connection};
 
 #[derive(Parser)]
 #[command(version, about = "Manage RouterOS configurations remotely")]
@@ -64,7 +64,10 @@ async fn main() -> ExitCode {
 }
 
 async fn get(target: &str, scope: &Scope, output: Option<PathBuf>) -> io::Result<()> {
-    let export = export_config(target, scope).await?;
+    let export = Connection::connect(target)
+        .await?
+        .export_config(scope, false)
+        .await?;
     if let Some(path) = output {
         fs::write(&path, export)
             .map_err(|error| io::Error::other(format!("write {}: {error}", path.display())))?;
@@ -86,7 +89,11 @@ fn read_export(path: &Path) -> io::Result<String> {
 }
 
 async fn export_text(target: &str, scope: &Scope) -> io::Result<String> {
-    String::from_utf8(export_config(target, scope).await?).map_err(|error| {
+    let export = Connection::connect(target)
+        .await?
+        .export_config(scope, false)
+        .await?;
+    String::from_utf8(export).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             format!("export from {target}: {error}"),

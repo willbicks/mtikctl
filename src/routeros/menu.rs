@@ -16,6 +16,11 @@ pub enum MenuResourceKind {
 }
 
 impl MenuPath {
+    /// The root menu, used for commands that apply to the entire router.
+    pub(super) fn root() -> Self {
+        Self(Vec::new())
+    }
+
     /// Construct a path from the nonempty list of components validated by the export parser.
     pub(super) fn from_parsed_parts(parts: Vec<String>) -> Self {
         Self(parts)

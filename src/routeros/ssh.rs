@@ -8,29 +8,121 @@ use super::{
     menu::{InspectNode, InspectResult, MenuPath},
 };
 
-async fn connect(target: &str) -> io::Result<Session> {
-    if target.is_empty() || target.starts_with('-') || target.starts_with("ssh://") {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "expected an SSH destination (user@host or SSH config alias)",
-        ));
-    }
-
-    Session::connect(target, KnownHosts::Strict)
-        .await
-        .map_err(|error| io::Error::other(format!("connect to {target}: {error}")))
+/// Wrapper around an SSH session that provides methods for performing RouterOS commands.
+pub struct Connection {
+    target: String,
+    session: Session,
 }
 
-async fn run_command(session: &Session, target: &str, command: &str) -> io::Result<Output> {
-    let output = session
-        .raw_command(command)
-        .output()
-        .await
-        .map_err(|error| io::Error::other(format!("run {command} on {target}: {error}")))?;
-    if !output.status.success() || !output.stderr.is_empty() {
-        return Err(command_error(target, command, &output));
+impl Connection {
+    /// Establish a new SSH connection to the specified target.
+    pub async fn connect(target: &str) -> io::Result<Self> {
+        if target.is_empty() || target.starts_with('-') || target.contains('/') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected an SSH destination (user@host or SSH config alias)",
+            ));
+        }
+
+        let session = Session::connect(target, KnownHosts::Strict)
+            .await
+            .map_err(|error| io::Error::other(format!("connect to {target}: {error}")))?;
+        Ok(Self {
+            target: target.to_owned(),
+            session,
+        })
     }
-    Ok(output)
+
+    async fn run(&self, command: &str) -> io::Result<Output> {
+        let output = self
+            .session
+            .raw_command(command)
+            .output()
+            .await
+            .map_err(|error| {
+                io::Error::other(format!("run {command} on {}: {error}", self.target))
+            })?;
+        if !output.status.success() || !output.stderr.is_empty() {
+            return Err(command_error(&self.target, command, &output));
+        }
+        Ok(output)
+    }
+
+    /// Export the running config from target, scoped, with optional verbose export (includes
+    /// defaults).
+    pub async fn export_config(&self, scope: &Scope, verbose: bool) -> io::Result<Vec<u8>> {
+        let command = scope.export_command(verbose).to_string();
+        Ok(self.run(&command).await?.stdout)
+    }
+
+    /// Execute a [`QualifiedCommand`] against the target.
+    pub async fn execute(&self, command: &QualifiedCommand) -> io::Result<()> {
+        let command = command.to_string();
+        let output = self.run(&command).await?;
+        if !output.stdout.is_empty() {
+            return Err(command_error(&self.target, &command, &output));
+        }
+        Ok(())
+    }
+
+    /// Inspect a menu and look up the arguments of all its immediate commands.
+    pub async fn inspect(&self, path: &MenuPath) -> io::Result<InspectResult> {
+        let mut result = self.inspect_node(path).await?;
+
+        if matches!(result.node, InspectNode::Command { .. }) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("inspect {path}: expected a menu, not a command"),
+            ));
+        }
+
+        for child in &mut result.children {
+            let InspectNode::Command { name, args } = child else {
+                continue;
+            };
+
+            let child_path = path
+                .append(name)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+
+            match self.inspect_node(&child_path).await?.node {
+                InspectNode::Command {
+                    name: found,
+                    args: found_args,
+                } if found == *name => {
+                    *args = found_args;
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "inspect {child_path} on {}: expected command {name}",
+                            self.target
+                        ),
+                    ));
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
+    async fn inspect_node(&self, path: &MenuPath) -> io::Result<InspectResult> {
+        let command = format!(
+            "/console/inspect path={} request=self without-paging",
+            path.components().join(",")
+        );
+        let stdout = self.run(&command).await?.stdout;
+        let result = std::str::from_utf8(&stdout)
+            .map_err(|_| "output is not UTF-8")
+            .and_then(parse_inspect);
+        result.map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("inspect {path} on {}: {error}", self.target),
+            )
+        })
+    }
 }
 
 fn command_error(target: &str, command: &str, output: &Output) -> io::Error {
@@ -52,88 +144,6 @@ fn command_error(target: &str, command: &str, output: &Output) -> io::Error {
         "{command} on {target} failed ({}){details}",
         output.status
     ))
-}
-
-pub async fn export_config(target: &str, scope: &Scope) -> io::Result<Vec<u8>> {
-    let session = connect(target).await?;
-    Ok(run_command(&session, target, &scope.export_command())
-        .await?
-        .stdout)
-}
-
-pub async fn exec_commands(target: &str, commands: &[QualifiedCommand]) -> io::Result<()> {
-    let session = connect(target).await?;
-
-    for command in commands {
-        let command = command.to_string();
-        let output = run_command(&session, target, &command).await?;
-        if !output.stdout.is_empty() {
-            return Err(command_error(target, &command, &output));
-        }
-    }
-
-    Ok(())
-}
-
-/// Inspect a menu and look up the arguments of all its immediate commands.
-pub async fn inspect(target: &str, path: &MenuPath) -> io::Result<InspectResult> {
-    let session = connect(target).await?;
-    let mut result = inspect_node(&session, target, path).await?;
-
-    if matches!(result.node, InspectNode::Command { .. }) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("inspect {path}: expected a menu, not a command"),
-        ));
-    }
-
-    for child in &mut result.children {
-        let InspectNode::Command { name, args } = child else {
-            continue;
-        };
-
-        let child_path = path
-            .append(name)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-
-        match inspect_node(&session, target, &child_path).await?.node {
-            InspectNode::Command {
-                name: found,
-                args: found_args,
-            } if found == *name => {
-                *args = found_args;
-            }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("inspect {child_path} on {target}: expected command {name}"),
-                ));
-            }
-        }
-    }
-
-    Ok(result)
-}
-
-async fn inspect_node(
-    session: &Session,
-    target: &str,
-    path: &MenuPath,
-) -> io::Result<InspectResult> {
-    let command = format!(
-        "/console/inspect path={} request=self without-paging",
-        path.components().join(",")
-    );
-    let stdout = run_command(session, target, &command).await?.stdout;
-    let result = std::str::from_utf8(&stdout)
-        .map_err(|_| "output is not UTF-8")
-        .and_then(parse_inspect);
-    result.map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("inspect {path} on {target}: {error}"),
-        )
-    })
 }
 
 fn parse_inspect(output: &str) -> Result<InspectResult, &'static str> {
