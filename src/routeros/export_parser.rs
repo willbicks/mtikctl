@@ -316,10 +316,14 @@ fn property<'i>(input: &mut &'i str) -> SyntaxResult<(&'i str, command::Property
 }
 
 fn assignment<'i>(input: &mut &'i str) -> SyntaxResult<(&'i str, command::Property)> {
+    let value = preceded(
+        not((space1, identifier, '='))
+            .context("missing value before another assignment; use \"\" for an empty string"),
+        preceded(space0, alt((quoted_literal, bare_literal))),
+    );
     (
         terminated(identifier, '='),
-        cut_err(preceded(space0, alt((quoted_literal, bare_literal))))
-            .context("expected a literal value"),
+        cut_err(value).context("expected a literal value"),
     )
         .map(|(key, value)| (key, command::Property::Value(value)))
         .parse_next(input)
@@ -597,6 +601,44 @@ set "a=b # []" disabled=yes
 
         let error = Config::parse("/ip dns static\nadd address=192.0.2.\\\n    1\n").unwrap_err();
         assert_eq!(error.line, 2);
+    }
+
+    #[test]
+    fn rejects_missing_values_before_assignments() {
+        for line in [
+            "set name= enabled=yes",
+            "set name=\tenabled=yes",
+            "set name=\\\n    enabled=yes",
+            "set [find name= enabled=yes] comment=note",
+        ] {
+            let error = Config::parse(&format!("/system identity\n{line}\n")).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "line 2: missing value before another assignment; use \"\" for an empty string",
+                "{line:?}"
+            );
+        }
+        let error = Config::parse("/system identity\nset name=\n").unwrap_err();
+        assert_eq!(error.to_string(), "line 2: expected a literal value");
+    }
+
+    #[test]
+    fn accepts_unambiguous_values_before_assignments() {
+        let path = "/system/identity".parse().unwrap();
+        for (assignment, expected) in [
+            ("name=enabled=yes", "enabled=yes"),
+            (r#"name= "enabled=yes""#, "enabled=yes"),
+            ("name=\\\n    example", "example"),
+            ("name=\\\n    \"enabled=yes\"", "enabled=yes"),
+            (r#"name="""#, ""),
+        ] {
+            let input = format!("/system identity\nset {assignment} enabled=yes\n");
+            let config =
+                Config::parse(&input).unwrap_or_else(|error| panic!("{assignment:?}: {error}"));
+            let args = &config.menus[&path][0].body.args;
+            assert_eq!(args["name"], command::Property::Value(expected.into()));
+            assert_eq!(args["enabled"], command::Property::Value("yes".into()));
+        }
     }
 
     #[test]
